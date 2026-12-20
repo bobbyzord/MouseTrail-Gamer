@@ -1,0 +1,11 @@
+*.exe
+*.obj
+*.res
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.user
+.vs/
+build/
+dist/
