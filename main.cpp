@@ -237,7 +237,7 @@ static void DestroySurface() {
         SelectObject(g_memDC, g_dibOld);
         DeleteObject(g_dib);
         DeleteDC(g_memDC);
-        g_memDC = nullptr; g_dib = nullptr; g_dibBits = nullptr;
+        g_memDC = nullptr; g_dib = nullptr; g_dibOld = nullptr; g_dibBits = nullptr;
     }
 }
 static bool CreateSurface() {
@@ -372,6 +372,7 @@ static UINT g_dpi = 96;
 static std::vector<std::wstring> g_games, g_blocked;
 static bool g_snapshotOk = false;
 static bool g_monitorTimer = false;
+static bool g_renderTimer = false;
 static bool g_exiting = false;
 static bool g_renderFailed = false;
 static bool g_legacyRunning = false;
@@ -507,7 +508,7 @@ static bool SetStartup(bool enabled) {
 }
 
 static void StopOverlay() {
-    if (g_trayWnd) KillTimer(g_trayWnd, TIMER_RENDER);
+    if (g_trayWnd && g_renderTimer) g_renderTimer = KillTimer(g_trayWnd, TIMER_RENDER) == 0;
     if (g_overlay) {
         ShowWindow(g_overlay, SW_HIDE);
         HWND previous = g_overlay;
@@ -532,7 +533,8 @@ static bool StartOverlay() {
     g_lastFrameEmpty = false;
     g_lastTick = Now();
     RenderFrame(); // explicitly clear the new surface
-    if (!SetTimer(g_trayWnd, TIMER_RENDER, 10, nullptr)) { StopOverlay(); return false; }
+    g_renderTimer = SetTimer(g_trayWnd, TIMER_RENDER, 10, nullptr) != 0;
+    if (!g_renderTimer) { StopOverlay(); return false; }
     return true;
 }
 static void RefreshStatus() {
@@ -560,21 +562,26 @@ static void RefreshStatus() {
         if (std::wcscmp(current, wanted) != 0) SetWindowTextW(g_pause, wanted);
     }
 }
-static void CheckPolicy() {
+static void ApplyPolicy(bool snapshotOk, const std::vector<std::wstring>& running) {
     if (g_exiting) return;
-    std::vector<std::wstring> running;
-    g_snapshotOk = RunningNames(running);
+    g_snapshotOk = snapshotOk;
     g_legacyRunning = g_snapshotOk && (gamer::Contains(running, L"MouseTrail.exe") ||
         gamer::Contains(running, L"MouseTrailModoGamer.exe"));
     g_blocked = g_snapshotOk ? gamer::Blocked(g_games, running) : std::vector<std::wstring>{};
     if (!g_monitorTimer || !g_gamesReadable || g_legacyRunning ||
         !gamer::AllowOverlay(g_settings.enabled, g_snapshotOk, g_blocked)) {
-        if (g_overlay) StopOverlay();
+        if (g_overlay || g_renderTimer || g_memDC) StopOverlay();
         g_renderFailed = false;
     } else if (!g_overlay) {
         g_renderFailed = !StartOverlay();
     }
     RefreshStatus();
+}
+static void CheckPolicy() {
+    if (g_exiting) return;
+    std::vector<std::wstring> running;
+    const bool snapshotOk = RunningNames(running);
+    ApplyPolicy(snapshotOk, running);
 }
 
 static void SetManualEnabled(bool enabled) {
@@ -769,9 +776,9 @@ static void MakeUi() {
     Button(L"Adicionar nome",530,514,168,30,ID_ADD_NAME);
     Label(L"FFXIV fica liberado por padrão. Fechar esta janela minimiza para a bandeja.",
         22,553,676,23);
-    Label(L"Use a pausa manual antes de abrir jogos competitivos; a detecção não é instantânea.",
-        22,577,676,23);
-    Label(L"Baseado no MouseTrail-Windows de Reggie Chang (MIT).",22,601,676,22);
+    Label(L"Para jogos competitivos, encerre o app antes de abrir o jogo.",22,577,475,23);
+    Label(L"Baseado no MouseTrail-Windows de Reggie Chang (MIT).",22,601,475,22);
+    Button(L"Encerrar totalmente",510,579,188,40,ID_QUIT);
     RebuildFonts();
     SyncEffectsUi(); SyncGamesUi(); RefreshProcesses(false);
     g_statusText.clear();
@@ -827,6 +834,10 @@ static LRESULT CALLBACK SettingsProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_COMMAND: {
         int id=LOWORD(wp),event=HIWORD(wp);
         if (event == BN_CLICKED) {
+            if (id==ID_QUIT) {
+                PostMessageW(g_trayWnd,WM_COMMAND,ID_QUIT,0);
+                return 0;
+            }
             if (id==ID_PAUSE) SetManualEnabled(!g_settings.enabled);
             else if (id==ID_STARTUP) {
                 bool wanted=SendMessageW(g_startup,BM_GETCHECK,0,0)==BST_CHECKED;
@@ -885,7 +896,7 @@ static void ShowTrayMenu() {
     AppendMenuW(menu,MF_STRING,ID_PAUSE,g_settings.enabled?L"Pausar efeito":L"Retomar efeito");
     AppendMenuW(menu,MF_STRING|(StartupEnabled()?MF_CHECKED:0),ID_STARTUP,L"Iniciar com o Windows");
     AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
-    AppendMenuW(menu,MF_STRING,ID_QUIT,L"Sair");
+    AppendMenuW(menu,MF_STRING,ID_QUIT,L"Encerrar totalmente");
     POINT cursor={};
     if (!GetCursorPos(&cursor)) {DestroyMenu(menu);return;}
     SetForegroundWindow(g_trayWnd);
@@ -901,7 +912,7 @@ static LRESULT CALLBACK TrayProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     switch (msg) {
     case WM_TIMER:
         if (wp==TIMER_MONITOR) CheckPolicy();
-        else if (wp==TIMER_RENDER && g_overlay && g_settings.enabled &&
+        else if (wp==TIMER_RENDER && g_renderTimer && g_overlay && g_settings.enabled &&
             g_monitorTimer && g_gamesReadable && !g_legacyRunning && g_snapshotOk && g_blocked.empty()) {
             TickModel(); RenderFrame();
         }
@@ -950,7 +961,85 @@ static void EnableDpiAwareness() {
     SetCtxFn setCtx=user32?reinterpret_cast<SetCtxFn>(GetProcAddress(user32,"SetProcessDpiAwarenessContext")):nullptr;
     if (!setCtx || !setCtx(reinterpret_cast<HANDLE>(static_cast<INT_PTR>(-4)))) SetProcessDPIAware();
 }
+// Explicit CI-only lifecycle test with synthetic application names; no game is
+// launched or inspected, no cursor samples are taken and settings are untouched.
+static int OverlayLifecycleSelfTest(HINSTANCE instance) {
+    g_instance=instance;
+    EnableDpiAwareness();
+    GdiplusStartupInput input;
+    ULONG_PTR token=0;
+    if (GdiplusStartup(&token,&input,nullptr)!=Ok) return 10;
+    WNDCLASSW overlayClass={};
+    overlayClass.lpfnWndProc=OverlayProc;
+    overlayClass.hInstance=instance;
+    overlayClass.lpszClassName=kOverlayClass;
+    WNDCLASSW hostClass={};
+    hostClass.lpfnWndProc=DefWindowProcW;
+    hostClass.hInstance=instance;
+    hostClass.lpszClassName=L"MouseTrailGamerLifecycleTestHost";
+    int result=0;
+    if (!RegisterClassW(&overlayClass) || !RegisterClassW(&hostClass)) result=11;
+    if (!result) {
+        g_trayWnd=CreateWindowExW(0,hostClass.lpszClassName,L"Lifecycle self-test",WS_OVERLAPPED,
+            0,0,0,0,nullptr,nullptr,instance,nullptr);
+        if (!g_trayWnd) result=12;
+    }
+    if (!result) {
+        g_monitorTimer=SetTimer(g_trayWnd,TIMER_MONITOR,500,nullptr)!=0;
+        if (!g_monitorTimer) result=13;
+    }
+    auto active=[]() { return g_overlay && IsWindow(g_overlay) && g_renderTimer &&
+        g_memDC && g_dib && g_bitmap && g_graphics; };
+    auto stopped=[](HWND previous) { return !g_overlay && (!previous || !IsWindow(previous)) &&
+        !g_renderTimer && !g_memDC && !g_dib && !g_dibBits && !g_bitmap && !g_graphics &&
+        g_points.empty() && g_sparkles.empty(); };
+    if (!result) {
+        g_games={L"MouseTrailCompatibilityTest.exe",L"SecondTestApplication.exe"};
+        ApplyPolicy(true,{});
+        if (!active()) result=14;
+        HWND previous=g_overlay;
+        if (!result) {
+            g_points.push_back({0,0,Now()});
+            g_sparkles.push_back({});
+            ApplyPolicy(true,{L"MouseTrailCompatibilityTest.exe",L"SecondTestApplication.exe"});
+            if (!stopped(previous)) result=15;
+        }
+        if (!result) {
+            ApplyPolicy(true,{L"SecondTestApplication.exe"});
+            if (!stopped(nullptr)) result=16;
+        }
+        if (!result) {
+            ApplyPolicy(true,{});
+            if (!active()) result=17;
+        }
+        if (!result) {
+            previous=g_overlay;
+            ApplyPolicy(false,{});
+            if (!stopped(previous)) result=18;
+        }
+        if (!result) {
+            ApplyPolicy(true,{});
+            if (!active()) result=19;
+        }
+        if (!result) {
+            previous=g_overlay;
+            g_settings.enabled=false;
+            ApplyPolicy(true,{});
+            if (!stopped(previous)) result=20;
+        }
+    }
+    StopOverlay();
+    if (g_trayWnd) {
+        KillTimer(g_trayWnd,TIMER_MONITOR);
+        DestroyWindow(g_trayWnd);
+        g_trayWnd=nullptr;
+    }
+    GdiplusShutdown(token);
+    return result;
+}
 int APIENTRY wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR commandLine,int) {
+    if (commandLine && std::wcscmp(commandLine,L"--self-test-overlay")==0)
+        return OverlayLifecycleSelfTest(instance);
     // CI smoke test does not create a window, read the cursor, or touch registry.
     if (commandLine && std::wcscmp(commandLine,L"--self-test")==0) {
         std::vector<std::wstring> names;

@@ -1,4 +1,4 @@
-# MouseTrail Gamer 2.0
+# MouseTrail Gamer 2.1
 
 Aplicativo portátil para Windows 10/11 x64, baseado no [MouseTrail-Windows](https://github.com/changymon/MouseTrail-Windows) de Reggie Chang (licença MIT). Esta versão integra o renderizador original e o Modo Gamer no mesmo executável, sem um controlador separado, instalador ou script de inicialização.
 
@@ -18,7 +18,7 @@ Aplicativo portátil para Windows 10/11 x64, baseado no [MouseTrail-Windows](htt
 2. Salve `MouseTrail-Gamer.exe` em uma pasta permanente e execute-o.
 3. Configure a aparência do efeito.
 4. Revise os executáveis na lista de jogos e marque **Iniciar com o Windows (minimizado)** se quiser.
-5. Fechar a janela de configurações apenas a esconde. Abra-a novamente pelo ícone na bandeja. Para encerrar o aplicativo inteiro, clique com o botão direito no ícone e escolha **Sair**.
+5. Fechar a janela de configurações apenas a esconde. Abra-a novamente pelo ícone na bandeja. Para encerrar o aplicativo inteiro, clique com o botão direito no ícone e escolha **Encerrar totalmente** (também disponível na janela de configurações).
 
 O FFXIV não está bloqueado inicialmente. Se nenhum outro jogo bloqueado estiver aberto e o efeito não estiver pausado manualmente, o MouseTrail estará liberado.
 
@@ -42,7 +42,7 @@ O aplicativo consulta apenas os nomes dos processos via API Toolhelp do Windows 
 
 Nenhum jogo é aberto, fechado ou modificado pelo aplicativo. Ele não usa hooks, drivers, injeção de DLL, leitura de memória de jogos, captura de tela nem entrada sintética. A função de inicialização registra apenas o caminho do próprio executável no HKCU Run do usuário, quando a opção é marcada. Para desativá-la, desmarque a opção antes de excluir ou mover o programa. Caso mova o executável, abra-o novamente e marque a opção para atualizar o caminho.
 
-**Compatibilidade com anti-cheats não é garantida.** A detecção por nome não é instantânea e depende de nomes corretos. Para evitar qualquer sobreposição enquanto inicia jogos competitivos, clique em **Pausar efeito** antes de abri-los. Se quiser que nenhum processo do MouseTrail Gamer esteja em execução, use **Sair** na bandeja e reabra manualmente depois. Deixar FFXIV liberado é uma preferência de configuração, não uma autorização da desenvolvedora do jogo.
+**Compatibilidade com anti-cheats não é garantida.** A detecção por nome não é instantânea e depende de nomes corretos. Para não manter o aplicativo em execução durante jogos competitivos sem aprovação oficial, clique em **Encerrar totalmente** antes de abri-los. A pausa afeta apenas o efeito visual. Se quiser que nenhum processo do MouseTrail Gamer esteja em execução, use **Encerrar totalmente** e reabra manualmente depois. Deixar FFXIV liberado é uma preferência de configuração, não uma autorização da desenvolvedora do jogo.
 
 ## Compilação e download pelo GitHub
 
@@ -53,7 +53,7 @@ Este projeto foi produzido para compilar com MSVC no GitHub Actions.
 3. Após o workflow terminar com sucesso, abra a execução e baixe **MouseTrail-Gamer-Windows-x64** em **Artifacts**. O ZIP terá o único executável e os arquivos de documentação/licença.
 4. Extraia o EXE e execute-o.
 
-O workflow compila o programa usando MSVC, inclui o runtime C++ estaticamente, executa testes de regras e um teste de inicialização sem overlay, e gera o hash SHA-256. Não é necessário compilar em seu PC nem usar um BAT para iniciar o programa. O executável não é assinado digitalmente; distribua junto do código-fonte e confira a origem antes de executar.
+O workflow compila o programa usando MSVC, inclui o runtime C++ estaticamente, executa testes de regras e um teste de inicialização sem overlay, um teste de ciclo de vida Win32 sem jogos e uma auditoria de código/importações PE. Gera o hash SHA-256, a lista de importações e um relatório de auditoria. Não é necessário compilar em seu PC nem usar um BAT para iniciar o programa. O executável não é assinado digitalmente; distribua junto do código-fonte e confira a origem antes de executar.
 
 ### Alternativa local para desenvolvedores
 
@@ -74,4 +74,8 @@ O binário gerado é portátil. As regras de bloqueio podem também ser testadas
 - Fonte base e licença: [changymon/MouseTrail-Windows](https://github.com/changymon/MouseTrail-Windows), Copyright (c) 2026 Reggie Chang. Licença MIT preservada em LICENSE, também incorporada ao recurso do EXE.
 - Modificações: política de jogos, controles de inicialização, interface e ciclo de vida do overlay integrados.
 
-**Status de validação:** as regras independentes de Windows foram compiladas e testadas no ambiente Linux. A compilação Win32 e os testes de interface no Windows ainda dependem da execução do workflow ou de um ambiente Windows.
+## Segurança e revisão de compatibilidade
+
+Consulte [ANTI_CHEAT_COMPATIBILITY.md](ANTI_CHEAT_COMPATIBILITY.md) (inglês) para a descrição técnica, os limites da auditoria e a política de uso. O resultado do GitHub Actions é evidência de testes técnicos, **não certificação ou autorização de um anti-cheat**. A auditoria não tenta inspecionar, desativar, contornar ou testar o sistema anti-cheat.
+
+O aplicativo continua sem assinatura digital. A interface e o comportamento real em um PC Windows ainda requerem teste manual sem executar jogos protegidos.
