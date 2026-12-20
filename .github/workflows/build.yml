@@ -1,0 +1,53 @@
+name: Build MouseTrail Gamer
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v4
+
+      - name: Build and test native Windows x64 executable
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          if not defined VSROOT exit /b 1
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          mkdir dist
+          cl /nologo /EHsc /O2 /MT /std:c++17 /utf-8 /W4 tests\test_policy.cpp /Fepolicy_test.exe
+          if errorlevel 1 exit /b 1
+          policy_test.exe
+          if errorlevel 1 exit /b 1
+          rc /nologo /fo app.res app.rc
+          if errorlevel 1 exit /b 1
+          cl /nologo /EHsc /O2 /MT /std:c++17 /utf-8 /W4 /DUNICODE /D_UNICODE /DNOMINMAX main.cpp app.res /link /SUBSYSTEM:WINDOWS /MANIFEST:NO /OUT:dist\MouseTrail-Gamer.exe gdiplus.lib user32.lib gdi32.lib shell32.lib advapi32.lib comdlg32.lib ole32.lib
+          if errorlevel 1 exit /b 1
+          copy LICENSE dist\LICENSE
+          copy README.md dist\README.md
+
+      - name: Verify executable starts in self-test mode
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path 'dist\MouseTrail-Gamer.exe').Path
+          $test = Start-Process -FilePath $exe -ArgumentList '--self-test' -Wait -PassThru
+          if ($test.ExitCode -ne 0) { throw "Self-test failed: $($test.ExitCode)" }
+          Get-FileHash -Path $exe -Algorithm SHA256 | Format-List
+          (Get-FileHash -Path $exe -Algorithm SHA256).Hash + '  MouseTrail-Gamer.exe' | Set-Content -Encoding ascii 'dist\SHA256.txt'
+
+      - name: Publish downloadable build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MouseTrail-Gamer-Windows-x64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
