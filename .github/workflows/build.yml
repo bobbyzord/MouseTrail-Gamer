@@ -32,6 +32,9 @@ jobs:
           if errorlevel 1 exit /b 1
           cl /nologo /EHsc /O2 /MT /std:c++17 /utf-8 /W4 /DUNICODE /D_UNICODE /DNOMINMAX main.cpp app.res /link /SUBSYSTEM:WINDOWS /MANIFEST:NO /OUT:dist\MouseTrail-Gamer.exe gdiplus.lib user32.lib gdi32.lib shell32.lib advapi32.lib comdlg32.lib ole32.lib
           if errorlevel 1 exit /b 1
+          dumpbin /nologo /imports dist\MouseTrail-Gamer.exe > dist\PE_IMPORTS.txt
+          if errorlevel 1 exit /b 1
+          copy ANTI_CHEAT_COMPATIBILITY.md dist\ANTI_CHEAT_COMPATIBILITY.md
           copy LICENSE dist\LICENSE
           copy README.md dist\README.md
 
@@ -41,8 +44,15 @@ jobs:
           $exe = (Resolve-Path 'dist\MouseTrail-Gamer.exe').Path
           $test = Start-Process -FilePath $exe -ArgumentList '--self-test' -Wait -PassThru
           if ($test.ExitCode -ne 0) { throw "Self-test failed: $($test.ExitCode)" }
+          $lifecycle = Start-Process -FilePath $exe -ArgumentList '--self-test-overlay' -Wait -PassThru
+          if ($lifecycle.ExitCode -ne 0) { throw "Overlay lifecycle self-test failed: $($lifecycle.ExitCode)" }
+          Write-Host 'PASS: real Win32 overlay lifecycle (fictional application names only)'
           Get-FileHash -Path $exe -Algorithm SHA256 | Format-List
           (Get-FileHash -Path $exe -Algorithm SHA256).Hash + '  MouseTrail-Gamer.exe' | Set-Content -Encoding ascii 'dist\SHA256.txt'
+
+      - name: Audit source and native executable imports
+        shell: pwsh
+        run: ./audit.ps1
 
       - name: Publish downloadable build artifact
         uses: actions/upload-artifact@v4

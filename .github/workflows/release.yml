@@ -1,23 +1,19 @@
 name: Publish MouseTrail Gamer release
-
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release tag (e.g. v2.0.0)'
+        description: 'Release tag (e.g. v2.1.0)'
         required: true
-        default: 'v2.0.0'
+        default: 'v2.1.0'
         type: string
       build_run:
-        description: 'ID of a successful Build MouseTrail Gamer run'
+        description: 'ID of a successful audited Build MouseTrail Gamer run'
         required: true
-        default: '50659384255'
         type: string
-
 permissions:
   actions: read
   contents: write
-
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -39,13 +35,15 @@ jobs:
           [[ $(jq -r .workflowName <<< "$info") == 'Build MouseTrail Gamer' ]]
           jq -r .headSha <<< "$info" > build-commit.txt
           gh run download "$BUILD_RUN" --name MouseTrail-Gamer-Windows-x64 --dir dist
-          test -s dist/MouseTrail-Gamer.exe
-          test -s dist/LICENSE
-          test -s dist/README.md
+          for f in MouseTrail-Gamer.exe LICENSE README.md SHA256.txt AUDIT.json PE_IMPORTS.txt ANTI_CHEAT_COMPATIBILITY.md; do test -s "dist/$f"; done
           expected=$(awk 'NR==1 {print tolower($1)}' dist/SHA256.txt)
           actual=$(sha256sum dist/MouseTrail-Gamer.exe | cut -d ' ' -f 1)
           [[ "$expected" == "$actual" ]]
-          (cd dist && zip -q ../MouseTrail-Gamer-Windows-x64.zip MouseTrail-Gamer.exe README.md LICENSE SHA256.txt)
+          [[ $(jq -r '.exe_sha256 | ascii_downcase' dist/AUDIT.json) == "$actual" ]]
+          [[ $(jq -r .commit dist/AUDIT.json) == $(cat build-commit.txt) ]]
+          [[ $(jq -r .run_id dist/AUDIT.json) == "$BUILD_RUN" ]]
+          [[ $(jq -r .version dist/AUDIT.json) == "${RELEASE_TAG#v}" ]]
+          (cd dist && zip -q ../MouseTrail-Gamer-Windows-x64.zip MouseTrail-Gamer.exe README.md LICENSE SHA256.txt AUDIT.json PE_IMPORTS.txt ANTI_CHEAT_COMPATIBILITY.md)
       - name: Publish tagged GitHub release
         shell: bash
         run: |
@@ -54,7 +52,7 @@ jobs:
           gh release create "$RELEASE_TAG" \
             dist/MouseTrail-Gamer.exe \
             MouseTrail-Gamer-Windows-x64.zip \
-            dist/SHA256.txt \
+            dist/SHA256.txt dist/AUDIT.json dist/PE_IMPORTS.txt dist/ANTI_CHEAT_COMPATIBILITY.md \
             --target "$commit" \
             --title "MouseTrail Gamer $RELEASE_TAG" \
-            --notes "Aplicativo portátil para Windows 10/11 x64. Baixe o EXE ou o ZIP completo com documentação, licença MIT e hash SHA-256. Não é necessário instalador ou BAT. O Modo Gamer desativa o efeito para jogos selecionados. Compatibilidade com anti-cheats não é garantida. O executável não possui assinatura digital. Build validado: $BUILD_RUN."
+            --notes "Aplicativo portátil Windows x64, agora com botão de encerramento completo, auditoria de código/importações e teste do ciclo de vida do overlay. O ZIP inclui licença MIT e relatórios. Os testes não representam aprovação de anti-cheats. O executável não possui assinatura digital. Encerre totalmente antes de jogos protegidos sem aprovação oficial. Build validado: $BUILD_RUN."
