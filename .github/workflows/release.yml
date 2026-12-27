@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release tag (e.g. v2.2.0)'
+        description: 'Release tag (e.g. v2.3.0)'
         required: true
-        default: 'v2.2.0'
+        default: 'v2.3.0'
         type: string
       build_run:
         description: 'ID of a successful audited Build MouseTrail Gamer run'
@@ -52,6 +52,8 @@ jobs:
           ## [Baixar MouseTrail Gamer para Windows x64 (.exe)](https://github.com/$GH_REPO/releases/download/$RELEASE_TAG/MouseTrail-Gamer.exe)
 
           **Versão portátil para Windows 10 e 11.** Salve o EXE em uma pasta permanente do seu usuário e abra com dois cliques. Não precisa instalar ou extrair arquivos.
+
+          Nesta versão: destaque permanente opcional, prévia animada e quatro novos rastros (Néon, Arcano, Chamas e Gelo).
 
           Se estiver atualizando manualmente, use **Encerrar totalmente** antes de substituir o EXE antigo.
 
