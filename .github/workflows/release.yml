@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release tag (e.g. v2.1.0)'
+        description: 'Release tag (e.g. v2.2.0)'
         required: true
-        default: 'v2.1.0'
+        default: 'v2.2.0'
         type: string
       build_run:
         description: 'ID of a successful audited Build MouseTrail Gamer run'
@@ -55,4 +55,4 @@ jobs:
             dist/SHA256.txt dist/AUDIT.json dist/PE_IMPORTS.txt dist/ANTI_CHEAT_COMPATIBILITY.md \
             --target "$commit" \
             --title "MouseTrail Gamer $RELEASE_TAG" \
-            --notes "Aplicativo portátil Windows x64, agora com botão de encerramento completo, auditoria de código/importações e teste do ciclo de vida do overlay. O ZIP inclui licença MIT e relatórios. Os testes não representam aprovação de anti-cheats. O executável não possui assinatura digital. Encerre totalmente antes de jogos protegidos sem aprovação oficial. Build validado: $BUILD_RUN."
+            --notes "MMO e ARPG: jogos em foco, Windows opcional, quatro novos estilos e atualização automática via GitHub ao encerrar. O ZIP inclui licença MIT e relatórios. Os testes não representam aprovação de anti-cheats. O executável não possui assinatura digital. Encerre totalmente antes de jogos protegidos sem aprovação oficial. Build validado: $BUILD_RUN."
