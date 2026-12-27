@@ -17,7 +17,7 @@ $blocked = @(
   'DeviceIoControl','AdjustTokenPrivileges','TH32CS_SNAPALL','TH32CS_SNAPHEAPLIST',
   'TH32CS_SNAPMODULE','TH32CS_SNAPMODULE32','TH32CS_SNAPTHREAD'
 )
-$source = Get-Content -Raw main.cpp,game_policy.h
+$source = Get-Content -Raw main.cpp,game_policy.h,updater.h
 $sourceText = $source -join "`n"
 $importText = Get-Content -Raw $imports
 $pattern = '(?i)\b(?:' + (($blocked | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')(?:W|A)?\b'
@@ -36,7 +36,7 @@ $level = $manifest.SelectSingleNode("//*[local-name()='requestedExecutionLevel']
 if (!$level -or $level.level -ne 'asInvoker' -or $level.uiAccess -ne 'false') { throw 'Unexpected privilege manifest.' }
 if ($importText -notmatch '(?i)\bCreateToolhelp32Snapshot\b') { throw 'Expected Win32 import absent.' }
 
-$files = @('main.cpp','game_policy.h','app.rc','app.manifest','app.ico','LICENSE','tests/test_policy.cpp','audit.ps1','.github/workflows/build.yml','ANTI_CHEAT_COMPATIBILITY.md')
+$files = @('main.cpp','updater.h','game_policy.h','app.rc','app.manifest','app.ico','LICENSE','tests/test_policy.cpp','audit.ps1','.github/workflows/build.yml','ANTI_CHEAT_COMPATIBILITY.md')
 $evidence = [ordered]@{
   application = 'MouseTrail Gamer'
   version = (Get-Item $exe).VersionInfo.FileVersion

@@ -56,3 +56,15 @@ inline bool AllowOverlay(bool enabled, bool snapshotOk, const std::vector<std::w
     return enabled && snapshotOk && blocked.empty();
 }
 }
+
+namespace gamer {
+inline std::vector<std::wstring> Games(){
+    return {L"Wow.exe",L"WowClassic.exe",L"WowClassicT.exe",L"ffxiv_dx11.exe",L"ffxiv.exe",
+        L"PathOfExile.exe",L"PathOfExile_x64.exe",L"PathOfExileSteam.exe",L"PathOfExile_x64Steam.exe",
+        L"PathOfExile2.exe",L"PathOfExile2Steam.exe",L"PathOfExile2_x64.exe",L"PathOfExile2_x64Steam.exe",
+        L"Diablo IV.exe",L"Diablo III64.exe",L"Diablo III.exe",L"D2R.exe"};
+}
+inline bool Selected(const std::vector<std::wstring>& games,const std::wstring& focus,bool desktop){
+    return !focus.empty() && (Contains(games,focus) || (desktop && !Contains(Defaults(),focus)));
+}
+}

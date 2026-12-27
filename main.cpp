@@ -20,9 +20,10 @@
 #include <utility>
 #include <tlhelp32.h>
 #include "game_policy.h"
+#include "updater.h"
 using namespace Gdiplus;
 // ---------------------------------------------------------------- settings
-enum TrailStyle { STYLE_LINE = 0, STYLE_COMET = 1, STYLE_SPARKLES = 2 };
+enum TrailStyle { STYLE_LINE = 0, STYLE_COMET = 1, STYLE_SPARKLES = 2, STARS, HALO, FROST, RIBBON };
 enum ColorMode { COLOR_RAINBOW = 0, COLOR_SOLID = 1 };
 struct Preset { const wchar_t* name; COLORREF color; };
 static const Preset kPresets[] = {
@@ -80,7 +81,7 @@ static void LoadSettings() {
     g_settings.thickness = (int)EffectSetting(L"Thickness", 6);
     g_settings.durationMs = (int)EffectSetting(L"DurationMs", 600);
     g_settings.enabled = RegGetDW(L"Enabled", 1) != 0;
-    if (g_settings.style < STYLE_LINE || g_settings.style > STYLE_SPARKLES) g_settings.style = STYLE_LINE;
+    if (g_settings.style < STYLE_LINE || g_settings.style > RIBBON) g_settings.style = STYLE_LINE;
     if (g_settings.colorMode != COLOR_RAINBOW && g_settings.colorMode != COLOR_SOLID) g_settings.colorMode = COLOR_RAINBOW;
     if (g_settings.thickness != 3 && g_settings.thickness != 6 && g_settings.thickness != 10 && g_settings.thickness != 16) g_settings.thickness = 6;
     if (g_settings.durationMs != 300 && g_settings.durationMs != 600 && g_settings.durationMs != 1200 && g_settings.durationMs != 2500) g_settings.durationMs = 600;
@@ -335,6 +336,49 @@ static void DrawSparklesStyle(double now) {
         g_graphics->FillEllipse(&core, c.X - r * 0.25f, c.Y - r * 0.25f, r * 0.5f, r * 0.5f);
     }
 }
+static void DrawMagic(double now,double lifetime){
+    PointF prev[2]{};
+    PointF last{};
+    bool first=true;
+    for(const auto& p:g_points){
+        float a=float(1-(now-p.t)/lifetime);
+        if(a<=0) continue;
+        auto c=Local(p.x,p.y);
+        float r=(3.f+g_settings.thickness)*(.3f+.7f*a);
+        if(g_settings.style==RIBBON){
+            float wave=float(sin(p.t*28))*r;
+            for(int j=0;j<2;++j){
+                PointF q(c.X,c.Y+(j?-wave:wave));
+                Pen pen(TrailColor(p.t,0,a*.86,j?.65f:0.f),r*.36f);
+                pen.SetLineCap(LineCapRound,LineCapRound,DashCapRound);
+                if(!first) g_graphics->DrawLine(&pen,prev[j],q);
+                prev[j]=q;
+            }
+        }else{
+            if(!first && hypotf(c.X-last.X,c.Y-last.Y)<12.f+g_settings.thickness) continue;
+            last=c;
+            if(g_settings.style==HALO){
+                r=(6.f+g_settings.thickness)*(1.8f-a);
+                Pen ring(TrailColor(p.t,0,a*a,.15f),1.f+g_settings.thickness*.16f);
+                g_graphics->DrawEllipse(&ring,c.X-r,c.Y-r,2*r,2*r);
+            }else{
+                PointF points[8];
+                bool frost=g_settings.style==FROST;
+                c.Y+=(1-a)*(frost?26.f:-13.f);
+                for(int i=0;i<8;++i){
+                    float angle=i*.78539816f+(frost?0.f:float(now-p.t)*2.f);
+                    float d=i%2?r*(frost?.54f:.26f):r;
+                    points[i]=PointF(c.X+cosf(angle)*d,c.Y+sinf(angle)*d*(frost?1.55f:1.f));
+                }
+                SolidBrush fill(TrailColor(p.t,0,a,.18f));
+                g_graphics->FillPolygon(&fill,points,8);
+                Pen light(TrailColor(p.t,0,a,.88f),1.4f);
+                g_graphics->DrawLine(&light,points[2],points[6]);
+            }
+        }
+        first=false;
+    }
+}
 static void RenderFrame() {
     if (!g_overlay || !g_graphics) return;
     bool empty = g_points.empty() && g_sparkles.empty();
@@ -347,6 +391,7 @@ static void RenderFrame() {
         case STYLE_LINE: DrawLineStyle(now, lifetime); break;
         case STYLE_COMET: DrawCometStyle(now, lifetime); break;
         case STYLE_SPARKLES: DrawSparklesStyle(now); break;
+        default: DrawMagic(now,lifetime); break;
     }
     g_graphics->Flush(FlushIntentionSync);
     POINT src = { 0, 0 };
@@ -394,7 +439,7 @@ static const wchar_t* kRunKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\
 static const wchar_t* kRunName = L"MouseTrailGamer";
 static const int kThickness[] = {3, 6, 10, 16};
 static const int kDurations[] = {300, 600, 1200, 2500};
-static const wchar_t* kStyles[] = {L"Linha", L"Cometa luminoso", L"Partículas"};
+static const wchar_t* kStyles[] = {L"Linha", L"Cometa luminoso", L"Partículas", L"Estrelas arcanas", L"Anéis de mana", L"Cristais de gelo", L"Fita astral"};
 static const wchar_t* kThicknessNames[] = {L"Fina (3 px)", L"Média (6 px)", L"Grossa (10 px)", L"Extra grossa (16 px)"};
 static const wchar_t* kDurationNames[] = {L"Curta (0,3 s)", L"Média (0,6 s)", L"Longa (1,2 s)", L"Extra longa (2,5 s)"};
 static LRESULT CALLBACK OverlayProc(HWND, UINT, WPARAM, LPARAM);
@@ -404,19 +449,19 @@ static LRESULT CALLBACK SettingsProc(HWND, UINT, WPARAM, LPARAM);
 static bool ReadGames() {
     HKEY key = nullptr;
     LONG result = RegOpenKeyExW(HKEY_CURRENT_USER, kRegKey, 0, KEY_READ, &key);
-    if (result == ERROR_FILE_NOT_FOUND) { g_games = gamer::Defaults(); return true; }
+    if (result == ERROR_FILE_NOT_FOUND) { g_games = gamer::Games(); return true; }
     if (result != ERROR_SUCCESS) return false;
     DWORD bytes = 0, type = 0;
-    result = RegQueryValueExW(key, L"BlockedGames", nullptr, &type, nullptr, &bytes);
+    result = RegQueryValueExW(key, L"AllowedGamesV22", nullptr, &type, nullptr, &bytes);
     if (result == ERROR_FILE_NOT_FOUND) {
-        RegCloseKey(key); g_games = gamer::Defaults(); return true;
+        RegCloseKey(key); g_games = gamer::Games(); return true;
     }
     if (result != ERROR_SUCCESS || type != REG_MULTI_SZ || bytes > 131072 || bytes < 2 * sizeof(wchar_t) ||
         bytes % sizeof(wchar_t) != 0) {
         RegCloseKey(key); return false;
     }
     std::vector<wchar_t> buffer(bytes / sizeof(wchar_t) + 2, L'\0');
-    result = RegQueryValueExW(key, L"BlockedGames", nullptr, &type,
+    result = RegQueryValueExW(key, L"AllowedGamesV22", nullptr, &type,
         reinterpret_cast<BYTE*>(buffer.data()), &bytes);
     RegCloseKey(key);
     if (result != ERROR_SUCCESS || type != REG_MULTI_SZ ||
@@ -444,13 +489,20 @@ static bool WriteGames(const std::vector<std::wstring>& games) {
     }
     buffer.push_back(L'\0');
     if (games.empty()) buffer.push_back(L'\0');
-    LONG result = RegSetValueExW(key, L"BlockedGames", 0, REG_MULTI_SZ,
+    LONG result = RegSetValueExW(key, L"AllowedGamesV22", 0, REG_MULTI_SZ,
         reinterpret_cast<const BYTE*>(buffer.data()), static_cast<DWORD>(buffer.size() * sizeof(wchar_t)));
     RegCloseKey(key);
     return result == ERROR_SUCCESS;
 }
 
+static bool desktop=false;
+static HWND focusWindow=nullptr, updateStatus=nullptr;
+static std::wstring focusedName;
 static bool RunningNames(std::vector<std::wstring>& names) {
+    focusWindow=GetForegroundWindow();
+    DWORD pid=0;
+    focusedName.clear();
+    if(focusWindow) GetWindowThreadProcessId(focusWindow,&pid);
     names.clear();
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snapshot == INVALID_HANDLE_VALUE) return false;
@@ -460,6 +512,7 @@ static bool RunningNames(std::vector<std::wstring>& names) {
         CloseHandle(snapshot); return false;
     }
     do {
+        if(pid && entry.th32ProcessID==pid) focusedName=entry.szExeFile;
         if (*entry.szExeFile) names.emplace_back(entry.szExeFile);
     } while (Process32NextW(snapshot, &entry));
     DWORD error = GetLastError();
@@ -543,13 +596,9 @@ static void RefreshStatus() {
     else if (!g_monitorTimer || !g_snapshotOk) status = L"Monitoramento indisponível • efeito desligado.";
     else if (g_legacyRunning) status = L"Versão anterior aberta • feche o MouseTrail antigo e o Modo Gamer v1.\nO novo overlay está desligado.";
     else if (!g_settings.enabled) status = L"Pausado manualmente • o efeito foi encerrado.";
-    else if (!g_blocked.empty()) {
-        status = L"Modo Gamer ativo • " + g_blocked.front();
-        if (g_blocked.size() > 1) status += L" +" + std::to_wstring(g_blocked.size() - 1);
-        status += L"\nOverlay encerrado; o efeito retorna quando todos os jogos fecharem.";
-    }
-    else if (g_renderFailed || !g_overlay) status = L"Efeito indisponível • aguarde nova tentativa.";
-    else status = L"Efeito ativo • nenhum jogo bloqueado em execução.";
+    else if (!g_blocked.empty()) status=L"Em espera • selecione um dos jogos da lista para ativar o efeito.";
+    else if (g_renderFailed || !g_overlay) status=L"Efeito indisponível • aguarde nova tentativa.";
+    else status=L"Efeito ativo • "+focusedName;
     if (g_status && status != g_statusText) {
         SetWindowTextW(g_status, status.c_str());
         InvalidateRect(g_status, nullptr, TRUE);
@@ -567,7 +616,8 @@ static void ApplyPolicy(bool snapshotOk, const std::vector<std::wstring>& runnin
     g_snapshotOk = snapshotOk;
     g_legacyRunning = g_snapshotOk && (gamer::Contains(running, L"MouseTrail.exe") ||
         gamer::Contains(running, L"MouseTrailModoGamer.exe"));
-    g_blocked = g_snapshotOk ? gamer::Blocked(g_games, running) : std::vector<std::wstring>{};
+    g_blocked.clear();
+    if(!gamer::Selected(g_games,focusedName,desktop)) g_blocked.push_back(L"inactive");
     if (!g_monitorTimer || !g_gamesReadable || g_legacyRunning ||
         !gamer::AllowOverlay(g_settings.enabled, g_snapshotOk, g_blocked)) {
         if (g_overlay || g_renderTimer || g_memDC) StopOverlay();
@@ -741,7 +791,7 @@ static void ChooseCustomColor() {
 static void MakeUi() {
     g_layout.clear();
     Label(L"MouseTrail Gamer",22,12,676,36,&g_titleFont);
-    Label(L"Efeitos de cursor e modo gamer em um único aplicativo.",22,49,676,22);
+    Label(L"v2.2.0   •   MMO e ARPG   |   Fechar a janela mantém o app na bandeja.",22,49,676,22);
     g_status = AddControl(L"STATIC",L"",SS_LEFT,0,22,78,676,39,0);
     g_startup = AddControl(L"BUTTON",L"Iniciar com o Windows (minimizado)",WS_TABSTOP|BS_AUTOCHECKBOX,0,22,122,440,28,ID_STARTUP);
     g_pause = Button(L"Pausar efeito",510,120,188,32,ID_PAUSE);
@@ -763,7 +813,7 @@ static void MakeUi() {
     for (auto name : kThicknessNames) ComboAdd(g_thickness,name);
     for (auto name : kDurationNames) ComboAdd(g_length,name);
 
-    Label(L"Desligar o efeito nestes jogos",22,309,676,26,&g_sectionFont);
+    Label(L"Ativar quando um destes jogos estiver em foco",22,309,676,26,&g_sectionFont);
     g_list = AddControl(L"LISTBOX",L"",WS_TABSTOP|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT,
         WS_EX_CLIENTEDGE,22,338,676,110,ID_LIST);
     Button(L"Adicionar .exe",22,455,148,32,ID_ADD_FILE);
@@ -774,10 +824,12 @@ static void MakeUi() {
     g_process = Combo(22,516,500,ID_PROCESS,CBS_DROPDOWN|CBS_AUTOHSCROLL);
     SendMessageW(g_process,CB_LIMITTEXT,250,0);
     Button(L"Adicionar nome",530,514,168,30,ID_ADD_NAME);
-    Label(L"FFXIV fica liberado por padrão. Fechar esta janela minimiza para a bandeja.",
-        22,553,676,23);
-    Label(L"Para jogos competitivos, encerre o app antes de abrir o jogo.",22,577,475,23);
-    Label(L"Baseado no MouseTrail-Windows de Reggie Chang (MIT).",22,601,475,22);
+    auto win=AddControl(L"BUTTON",L"Usar também fora dos jogos",WS_TABSTOP|BS_AUTOCHECKBOX,0,22,551,265,24,301);
+    auto autoBox=AddControl(L"BUTTON",L"Atualizar automaticamente ao iniciar",WS_TABSTOP|BS_AUTOCHECKBOX,0,300,551,398,24,302);
+    SendMessageW(win,BM_SETCHECK,desktop,0);
+    SendMessageW(autoBox,BM_SETCHECK,updates::automatic,0);
+    Button(L"Verificar agora",22,583,145,32,303);
+    updateStatus=AddControl(L"STATIC",updates::message(),SS_LEFT,0,178,591,329,32,0);
     Button(L"Encerrar totalmente",510,579,188,40,ID_QUIT);
     RebuildFonts();
     SyncEffectsUi(); SyncGamesUi(); RefreshProcesses(false);
@@ -834,6 +886,13 @@ static LRESULT CALLBACK SettingsProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_COMMAND: {
         int id=LOWORD(wp),event=HIWORD(wp);
         if (event == BN_CLICKED) {
+            if(id==301 || id==302){
+                bool on=SendMessageW(reinterpret_cast<HWND>(lp),BM_GETCHECK,0,0)==BST_CHECKED;
+                if(id==301){desktop=on;RegSetDW(L"Desktop",on);CheckPolicy();}
+                else {updates::automatic=on; RegSetDW(L"AutoUpdate",on); if(on)updates::begin(false);}
+                return 0;
+            }
+            if(id==303){updates::begin(true);return 0;}
             if (id==ID_QUIT) {
                 PostMessageW(g_trayWnd,WM_COMMAND,ID_QUIT,0);
                 return 0;
@@ -850,7 +909,7 @@ static LRESULT CALLBACK SettingsProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
             else if (id==ID_REFRESH) RefreshProcesses(true);
             else if (id==ID_DEFAULTS) {
                 if (MessageBoxW(hwnd,L"Restaurar os jogos da lista inicial? Suas inclusões e remoções serão substituídas.",
-                    L"MouseTrail Gamer",MB_YESNO|MB_ICONQUESTION)==IDYES) UpdateGames(gamer::Defaults());
+                    L"MouseTrail Gamer",MB_YESNO|MB_ICONQUESTION)==IDYES) UpdateGames(gamer::Games());
             }
             else if (id==ID_ADD_NAME) {
                 wchar_t name[260]={};
@@ -860,7 +919,7 @@ static LRESULT CALLBACK SettingsProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         } else if (event==CBN_SELCHANGE) {
             HWND source=reinterpret_cast<HWND>(lp);
             int sel=static_cast<int>(SendMessageW(source,CB_GETCURSEL,0,0));
-            if (id==ID_STYLE && sel>=0 && sel<3) {
+            if (id==ID_STYLE && sel>=0 && sel<=RIBBON) {
                 g_settings.style=sel; ClearModel(); g_lastFrameEmpty=false;
             } else if (id==ID_COLOR && sel>=0) {
                 if (sel==0) g_settings.colorMode=COLOR_RAINBOW;
@@ -911,10 +970,14 @@ static LRESULT CALLBACK TrayProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     if (g_taskbarCreatedMsg && msg==g_taskbarCreatedMsg) { AddTrayIcon(); return 0; }
     switch (msg) {
     case WM_TIMER:
-        if (wp==TIMER_MONITOR) CheckPolicy();
+        if (wp==TIMER_MONITOR) {
+            CheckPolicy();
+            if(updateStatus) SetWindowTextW(updateStatus,updates::message());
+        }
         else if (wp==TIMER_RENDER && g_renderTimer && g_overlay && g_settings.enabled &&
             g_monitorTimer && g_gamesReadable && !g_legacyRunning && g_snapshotOk && g_blocked.empty()) {
-            TickModel(); RenderFrame();
+            if(GetForegroundWindow()!=focusWindow){ StopOverlay(); CheckPolicy(); }
+            else { TickModel(); RenderFrame(); }
         }
         return 0;
     case WM_SHOW_SETTINGS: ShowSettings(); return 0;
@@ -985,7 +1048,7 @@ static int OverlayLifecycleSelfTest(HINSTANCE instance) {
         if (!g_trayWnd) result=12;
     }
     if (!result) {
-        g_monitorTimer=SetTimer(g_trayWnd,TIMER_MONITOR,500,nullptr)!=0;
+        g_monitorTimer=SetTimer(g_trayWnd,TIMER_MONITOR,250,nullptr)!=0;
         if (!g_monitorTimer) result=13;
     }
     auto active=[]() { return g_overlay && IsWindow(g_overlay) && g_renderTimer &&
@@ -995,21 +1058,22 @@ static int OverlayLifecycleSelfTest(HINSTANCE instance) {
         g_points.empty() && g_sparkles.empty(); };
     if (!result) {
         g_games={L"MouseTrailCompatibilityTest.exe",L"SecondTestApplication.exe"};
-        ApplyPolicy(true,{});
+        focusedName=g_games.front(); ApplyPolicy(true,{});
         if (!active()) result=14;
+        else { for(int style=0;style<=RIBBON;++style){g_settings.style=style;g_points={{12,12,Now()},{55,55,Now()}};RenderFrame();} }
         HWND previous=g_overlay;
         if (!result) {
             g_points.push_back({0,0,Now()});
             g_sparkles.push_back({});
-            ApplyPolicy(true,{L"MouseTrailCompatibilityTest.exe",L"SecondTestApplication.exe"});
+            focusedName=L"Other.exe"; ApplyPolicy(true,{g_games.front()});
             if (!stopped(previous)) result=15;
         }
         if (!result) {
-            ApplyPolicy(true,{L"SecondTestApplication.exe"});
+            focusedName.clear(); ApplyPolicy(true,{});
             if (!stopped(nullptr)) result=16;
         }
         if (!result) {
-            ApplyPolicy(true,{});
+            focusedName=g_games.front(); ApplyPolicy(true,{});
             if (!active()) result=17;
         }
         if (!result) {
@@ -1018,13 +1082,13 @@ static int OverlayLifecycleSelfTest(HINSTANCE instance) {
             if (!stopped(previous)) result=18;
         }
         if (!result) {
-            ApplyPolicy(true,{});
+            focusedName=g_games.front(); ApplyPolicy(true,{});
             if (!active()) result=19;
         }
         if (!result) {
             previous=g_overlay;
             g_settings.enabled=false;
-            ApplyPolicy(true,{});
+            focusedName=g_games.front(); ApplyPolicy(true,{});
             if (!stopped(previous)) result=20;
         }
     }
@@ -1044,6 +1108,11 @@ int APIENTRY wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR commandLine,int) {
     if (commandLine && std::wcscmp(commandLine,L"--self-test")==0) {
         std::vector<std::wstring> names;
         if (!RunningNames(names) || names.empty()) return 2;
+        if(!updates::selfTest()) return 5;
+        auto games=gamer::Games();
+        if(!gamer::Selected(games,L"FFXIV_DX11.EXE",false) || gamer::Selected(games,L"explorer.exe",false) ||
+           !gamer::Selected({},L"explorer.exe",true) || gamer::Selected({},L"cod.exe",true) ||
+           gamer::Selected({},L"",true) || gamer::Selected({},L"Wow.exe",false)) return 6;
         if (!gamer::Blocked(gamer::Defaults(),{L"ffxiv_dx11.exe"}).empty()) return 3;
         if (gamer::Blocked(gamer::Defaults(),{L"OVERWATCH.EXE"}).empty()) return 4;
         return 0;
@@ -1061,8 +1130,10 @@ int APIENTRY wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR commandLine,int) {
     g_instance=instance;
     EnableDpiAwareness();
     LoadSettings();
+    desktop=RegGetDW(L"Desktop",0)!=0;
+    updates::automatic=RegGetDW(L"AutoUpdate",1)!=0;
     g_gamesReadable=ReadGames();
-    if (!g_gamesReadable) g_games=gamer::Defaults();
+    if (!g_gamesReadable) g_games=gamer::Games();
 
     GdiplusStartupInput gdiplusInput;
     ULONG_PTR gdiplusToken=0;
@@ -1092,9 +1163,10 @@ int APIENTRY wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR commandLine,int) {
     if (!g_trayWnd) {DeleteObject(g_bg);GdiplusShutdown(gdiplusToken);CloseHandle(mutex);return 1;}
     g_taskbarCreatedMsg=RegisterWindowMessageW(L"TaskbarCreated");
     AddTrayIcon();
-    g_monitorTimer=SetTimer(g_trayWnd,TIMER_MONITOR,500,nullptr)!=0;
+    g_monitorTimer=SetTimer(g_trayWnd,TIMER_MONITOR,250,nullptr)!=0;
     // An initial successful policy check is required BEFORE creating the overlay.
     CheckPolicy();
+    if(updates::automatic) updates::begin(false);
     if (!startup) ShowSettings();
     MSG msg={};
     while (GetMessageW(&msg,nullptr,0,0)>0) {
@@ -1108,6 +1180,7 @@ int APIENTRY wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR commandLine,int) {
     if (g_sectionFont) DeleteObject(g_sectionFont);
     DeleteObject(g_bg);
     GdiplusShutdown(gdiplusToken);
+    if(!updates::install()) MessageBoxW(nullptr,L"Não foi possível instalar a atualização. Confira a permissão da pasta e tente novamente.",L"MouseTrail Gamer",MB_ICONWARNING);
     CloseHandle(mutex);
     return 0;
 }
