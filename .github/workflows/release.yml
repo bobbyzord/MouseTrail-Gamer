@@ -43,16 +43,23 @@ jobs:
           [[ $(jq -r .commit dist/AUDIT.json) == $(cat build-commit.txt) ]]
           [[ $(jq -r .run_id dist/AUDIT.json) == "$BUILD_RUN" ]]
           [[ $(jq -r .version dist/AUDIT.json) == "${RELEASE_TAG#v}" ]]
-          (cd dist && zip -q ../MouseTrail-Gamer-Windows-x64.zip MouseTrail-Gamer.exe README.md LICENSE SHA256.txt AUDIT.json PE_IMPORTS.txt ANTI_CHEAT_COMPATIBILITY.md)
       - name: Publish tagged GitHub release
         shell: bash
         run: |
           set -euo pipefail
           commit=$(cat build-commit.txt)
-          gh release create "$RELEASE_TAG" \
-            dist/MouseTrail-Gamer.exe \
-            MouseTrail-Gamer-Windows-x64.zip \
-            dist/SHA256.txt dist/AUDIT.json dist/PE_IMPORTS.txt dist/ANTI_CHEAT_COMPATIBILITY.md \
+          cat > notes.md <<EOF
+          ## [Baixar MouseTrail Gamer para Windows x64 (.exe)](https://github.com/$GH_REPO/releases/download/$RELEASE_TAG/MouseTrail-Gamer.exe)
+
+          **Versão portátil para Windows 10 e 11.** Salve o EXE em uma pasta permanente do seu usuário e abra com dois cliques. Não precisa instalar ou extrair arquivos.
+
+          Se estiver atualizando manualmente, use **Encerrar totalmente** antes de substituir o EXE antigo.
+
+          [Guia de uso](https://github.com/$GH_REPO/blob/$commit/README.md) · [Licença MIT](https://github.com/$GH_REPO/blob/$commit/LICENSE) · [Testes](https://github.com/$GH_REPO/actions/runs/$BUILD_RUN)
+
+          Executável sem assinatura digital. Sem certificação de anti-cheats.
+          EOF
+          gh release create "$RELEASE_TAG" dist/MouseTrail-Gamer.exe \
             --target "$commit" \
             --title "MouseTrail Gamer $RELEASE_TAG" \
-            --notes "MMO e ARPG: jogos em foco, Windows opcional, quatro novos estilos e atualização automática via GitHub ao encerrar. O ZIP inclui licença MIT e relatórios. Os testes não representam aprovação de anti-cheats. O executável não possui assinatura digital. Encerre totalmente antes de jogos protegidos sem aprovação oficial. Build validado: $BUILD_RUN."
+            --notes-file notes.md
