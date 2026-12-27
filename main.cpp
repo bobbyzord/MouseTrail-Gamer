@@ -21,9 +21,13 @@
 #include <tlhelp32.h>
 #include "game_policy.h"
 #include "updater.h"
+#include <dwmapi.h>
+#include <uxtheme.h>
+#pragma comment(lib,"dwmapi.lib")
+#pragma comment(lib,"uxtheme.lib")
 using namespace Gdiplus;
 // ---------------------------------------------------------------- settings
-enum TrailStyle { STYLE_LINE = 0, STYLE_COMET = 1, STYLE_SPARKLES = 2, STARS, HALO, FROST, RIBBON };
+enum TrailStyle { STYLE_LINE = 0, STYLE_COMET = 1, STYLE_SPARKLES = 2, STARS, HALO, FROST, RIBBON, NEON, ARCANE, FLAME, ICE };
 enum ColorMode { COLOR_RAINBOW = 0, COLOR_SOLID = 1 };
 struct Preset { const wchar_t* name; COLORREF color; };
 static const Preset kPresets[] = {
@@ -44,7 +48,9 @@ struct Settings {
     COLORREF solidColor = RGB(255, 255, 255);
     int thickness = 6; // px
     int durationMs = 600; // trail fade time
-    bool enabled = true;
+    bool enabled = true,trail=true;
+    int marker=0,radius=22,stroke=3,opacity=90;
+    COLORREF tint=RGB(28,240,245);
 };
 static Settings g_settings;
 static const wchar_t* kRegKey = L"Software\\MouseTrailGamer";
@@ -75,18 +81,30 @@ static void RegSetDW(const wchar_t* name, DWORD value) {
     }
 }
 static void LoadSettings() {
+    g_settings.trail=RegGetDW(L"TrailOn",1)!=0;
+    g_settings.marker=int(RegGetDW(L"Marker",0)%4);
+    g_settings.radius=int(std::clamp<DWORD>(RegGetDW(L"Radius",22),12,48));
+    g_settings.stroke=int(std::clamp<DWORD>(RegGetDW(L"Stroke",3),1,6));
+    g_settings.opacity=int(std::clamp<DWORD>(RegGetDW(L"Opacity",90),30,100));
+    g_settings.tint=RegGetDW(L"Tint",RGB(28,240,245));
     g_settings.style = (int)EffectSetting(L"Style", STYLE_LINE);
     g_settings.colorMode = (int)EffectSetting(L"ColorMode", COLOR_RAINBOW);
     g_settings.solidColor = (COLORREF)EffectSetting(L"SolidColor", RGB(255, 255, 255));
     g_settings.thickness = (int)EffectSetting(L"Thickness", 6);
     g_settings.durationMs = (int)EffectSetting(L"DurationMs", 600);
     g_settings.enabled = RegGetDW(L"Enabled", 1) != 0;
-    if (g_settings.style < STYLE_LINE || g_settings.style > RIBBON) g_settings.style = STYLE_LINE;
+    if (g_settings.style < STYLE_LINE || g_settings.style > ICE) g_settings.style = STYLE_LINE;
     if (g_settings.colorMode != COLOR_RAINBOW && g_settings.colorMode != COLOR_SOLID) g_settings.colorMode = COLOR_RAINBOW;
     if (g_settings.thickness != 3 && g_settings.thickness != 6 && g_settings.thickness != 10 && g_settings.thickness != 16) g_settings.thickness = 6;
     if (g_settings.durationMs != 300 && g_settings.durationMs != 600 && g_settings.durationMs != 1200 && g_settings.durationMs != 2500) g_settings.durationMs = 600;
 }
 static void SaveSettings() {
+    RegSetDW(L"TrailOn",g_settings.trail);
+    RegSetDW(L"Marker",g_settings.marker);
+    RegSetDW(L"Radius",g_settings.radius);
+    RegSetDW(L"Stroke",g_settings.stroke);
+    RegSetDW(L"Opacity",g_settings.opacity);
+    RegSetDW(L"Tint",g_settings.tint);
     RegSetDW(L"Style", g_settings.style);
     RegSetDW(L"ColorMode", g_settings.colorMode);
     RegSetDW(L"SolidColor", g_settings.solidColor);
@@ -147,6 +165,7 @@ static void TickModel() {
     float dx = first ? 0.0f : (float)cursor.x - (float)g_lastCursor.x;
     float dy = first ? 0.0f : (float)cursor.y - (float)g_lastCursor.y;
     float moved = first ? 1.0f : sqrtf(dx * dx + dy * dy);
+    if(!g_settings.trail){g_lastCursor=cursor;return;}
     if (first || moved > 0.5f) {
         if (!first && g_settings.style == STYLE_SPARKLES) {
             SpawnSparkles(g_lastCursor, cursor, moved, now);
@@ -379,20 +398,94 @@ static void DrawMagic(double now,double lifetime){
         first=false;
     }
 }
-static void RenderFrame() {
-    if (!g_overlay || !g_graphics) return;
-    bool empty = g_points.empty() && g_sparkles.empty();
-    if (empty && g_lastFrameEmpty) return;
-    g_lastFrameEmpty = empty;
-    double now = Now();
-    double lifetime = g_settings.durationMs / 1000.0;
-    g_graphics->Clear(Color(0, 0, 0, 0));
-    switch (g_settings.style) {
-        case STYLE_LINE: DrawLineStyle(now, lifetime); break;
-        case STYLE_COMET: DrawCometStyle(now, lifetime); break;
-        case STYLE_SPARKLES: DrawSparklesStyle(now); break;
-        default: DrawMagic(now,lifetime); break;
+static const COLORREF themes[]={RGB(0,242,245),RGB(186,84,255),RGB(255,94,12),RGB(147,202,255)};
+static void Theme(int style){
+    g_settings.style=style;
+    if(style>=NEON){g_settings.solidColor=themes[style-NEON];g_settings.colorMode=COLOR_SOLID;}
+}
+static void Energy(double now,double life){
+    int type=g_settings.style-NEON;
+    float w=float(g_settings.thickness);
+    for(int pass=0;pass<5;pass++){
+        PointF last{};
+        bool first=true;
+        for(const auto& p:g_points){
+            float f=float(1-(now-p.t)/life);
+            if(f<=0) continue;
+            PointF q=Local(p.x,p.y);
+            float seed=float(fmod(p.t,100.0));
+            float t=float(now-p.t);
+            if(pass>=3){
+                float sign=pass==3?1.f:-1.f;
+                if(type==0) break;
+                float offset=w*(1-f)*2.4f;
+                if(type==1) q.Y+=sign*offset*sinf(seed*24+t*7);
+                if(type==2) q.Y-=offset*(1.6f+sign*sinf(seed*47+t*10));
+                if(type==3) q.Y+=sign*offset*.6f*cosf(seed*32);
+            }
+            if(!first){
+                float widths[]={3.6f,1.6f,.45f,.4f,.22f};
+                float opacity[]={.09f,.34f,1,.65f,.7f};
+                Pen pen(TrailColor(p.t,type==2?-.03f:0,f*opacity[pass],pass==2?.84f:.04f),
+                    std::max(.55f,w*f*widths[pass]));
+                pen.SetLineCap(LineCapRound,LineCapRound,DashCapRound);
+                g_graphics->DrawLine(&pen,last,q);
+            }
+            last=q;first=false;
+            if(pass==2){
+                float k=sinf(seed*167);
+                float r=(.6f+fabsf(k)*w*.32f)*f;
+                q.Y+=(type==2?-fabsf(k):k)*(1-f)*w*5;
+                q.X+=cosf(seed*213)*w*1.3f;
+                SolidBrush dot(TrailColor(p.t,0,f,.52f));
+                g_graphics->FillEllipse(&dot,q.X-r,q.Y-r,2*r,2*r);
+                if(type==3 || (type==1 && k>.6f)){
+                    Pen glint(TrailColor(p.t,0,f,.85f),1.f);
+                    g_graphics->DrawLine(&glint,q.X-r*3,q.Y,q.X+r*3,q.Y);
+                    g_graphics->DrawLine(&glint,q.X,q.Y-r*3,q.X,q.Y+r*3);
+                }
+            }
+        }
     }
+}
+static void Marker(PointF c){
+    if(!g_settings.marker)return;
+    float r=float(g_settings.radius),w=float(g_settings.stroke);
+    auto col=g_settings.tint;
+    for(int i=0;i<3;++i){
+        Color ink=i==0?Color(190,3,8,17):Color(BYTE(g_settings.opacity*(i==1?.48:2.55)),GetRValue(col),GetGValue(col),GetBValue(col));
+        Pen pen(ink,w+(i==0?3.f:i==1?8.f:0.f));
+        pen.SetLineCap(LineCapRound,LineCapRound,DashCapRound);
+        if(g_settings.marker==3){
+            for(int j=0;j<4;++j)g_graphics->DrawArc(&pen,c.X-r,c.Y-r,2*r,2*r,90.f*j-28.f,56.f);
+        }else{
+            g_graphics->DrawEllipse(&pen,c.X-r,c.Y-r,2*r,2*r);
+            if(g_settings.marker==2){
+                pen.SetWidth(i==2?1.5f:3.f);
+                g_graphics->DrawEllipse(&pen,c.X-r-6,c.Y-r-6,2*r+12,2*r+12);
+            }
+        }
+    }
+}
+static void PaintTrail(double now,double lifetime){
+    if(!g_settings.trail)return;
+    switch(g_settings.style){
+    case STYLE_LINE:DrawLineStyle(now,lifetime);break;
+    case STYLE_COMET:DrawCometStyle(now,lifetime);break;
+    case STYLE_SPARKLES:DrawSparklesStyle(now);break;
+    case STARS:case HALO:case FROST:case RIBBON:DrawMagic(now,lifetime);break;
+    default:Energy(now,lifetime);break;
+    }
+}
+static void RenderFrame(){
+    if(!g_overlay||!g_graphics)return;
+    static POINT rendered{};
+    bool empty=g_points.empty()&&g_sparkles.empty();
+    if(empty&&g_lastFrameEmpty&&rendered.x==g_lastCursor.x&&rendered.y==g_lastCursor.y)return;
+    rendered=g_lastCursor;g_lastFrameEmpty=empty;
+    g_graphics->Clear(Color(0,0,0,0));
+    PaintTrail(Now(),g_settings.durationMs*.001);
+    if(rendered.x!=LONG_MIN)Marker(Local(float(rendered.x),float(rendered.y)));
     g_graphics->Flush(FlushIntentionSync);
     POINT src = { 0, 0 };
     POINT dst = { g_vx, g_vy };
@@ -439,7 +532,7 @@ static const wchar_t* kRunKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\
 static const wchar_t* kRunName = L"MouseTrailGamer";
 static const int kThickness[] = {3, 6, 10, 16};
 static const int kDurations[] = {300, 600, 1200, 2500};
-static const wchar_t* kStyles[] = {L"Linha", L"Cometa luminoso", L"Partículas", L"Estrelas arcanas", L"Anéis de mana", L"Cristais de gelo", L"Fita astral"};
+static const wchar_t* kStyles[] = {L"Linha", L"Cometa luminoso", L"Partículas", L"Estrelas arcanas", L"Anéis de mana", L"Cristais de gelo", L"Fita astral",L"Néon",L"Arcano",L"Chamas",L"Gelo"};
 static const wchar_t* kThicknessNames[] = {L"Fina (3 px)", L"Média (6 px)", L"Grossa (10 px)", L"Extra grossa (16 px)"};
 static const wchar_t* kDurationNames[] = {L"Curta (0,3 s)", L"Média (0,6 s)", L"Longa (1,2 s)", L"Extra longa (2,5 s)"};
 static LRESULT CALLBACK OverlayProc(HWND, UINT, WPARAM, LPARAM);
@@ -596,6 +689,7 @@ static void RefreshStatus() {
     else if (!g_monitorTimer || !g_snapshotOk) status = L"Monitoramento indisponível • efeito desligado.";
     else if (g_legacyRunning) status = L"Versão anterior aberta • feche o MouseTrail antigo e o Modo Gamer v1.\nO novo overlay está desligado.";
     else if (!g_settings.enabled) status = L"Pausado manualmente • o efeito foi encerrado.";
+    else if(!g_settings.trail&&!g_settings.marker)status=L"Rastro e destaque desligados.";
     else if (!g_blocked.empty()) status=L"Em espera • selecione um dos jogos da lista para ativar o efeito.";
     else if (g_renderFailed || !g_overlay) status=L"Efeito indisponível • aguarde nova tentativa.";
     else status=L"Efeito ativo • "+focusedName;
@@ -617,7 +711,7 @@ static void ApplyPolicy(bool snapshotOk, const std::vector<std::wstring>& runnin
     g_legacyRunning = g_snapshotOk && (gamer::Contains(running, L"MouseTrail.exe") ||
         gamer::Contains(running, L"MouseTrailModoGamer.exe"));
     g_blocked.clear();
-    if(!gamer::Selected(g_games,focusedName,desktop)) g_blocked.push_back(L"inactive");
+    if((!g_settings.trail && !g_settings.marker) || !gamer::Selected(g_games,focusedName,desktop)) g_blocked.push_back(L"inactive");
     if (!g_monitorTimer || !g_gamesReadable || g_legacyRunning ||
         !gamer::AllowOverlay(g_settings.enabled, g_snapshotOk, g_blocked)) {
         if (g_overlay || g_renderTimer || g_memDC) StopOverlay();
@@ -675,7 +769,7 @@ static void Label(const wchar_t* text, int x, int y, int w, int h, HFONT* font =
     AddControl(L"STATIC", text, SS_LEFT, 0,x,y,w,h,0,font);
 }
 static HWND Button(const wchar_t* text, int x, int y, int w, int h, int id) {
-    return AddControl(L"BUTTON",text,WS_TABSTOP | BS_PUSHBUTTON,0,x,y,w,h,id);
+    return AddControl(L"BUTTON",text,WS_TABSTOP | BS_OWNERDRAW,0,x,y,w,h,id);
 }
 static HWND Combo(int x,int y,int w,int id,DWORD style=CBS_DROPDOWNLIST) {
     return AddControl(L"COMBOBOX",L"",WS_TABSTOP|WS_VSCROLL|style,0,x,y,w,220,id);
@@ -683,21 +777,9 @@ static HWND Combo(int x,int y,int w,int id,DWORD style=CBS_DROPDOWNLIST) {
 static void ComboAdd(HWND hwnd, const wchar_t* text) {
     SendMessageW(hwnd, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text));
 }
-static void SyncEffectsUi() {
-    if (!g_ui || !g_style) return;
-    SendMessageW(g_style, CB_SETCURSEL, g_settings.style, 0);
-    int color = 0;
-    if (g_settings.colorMode == COLOR_SOLID) {
-        color = kPresetCount + 1; // custom
-        for (int i = 0; i < kPresetCount; ++i)
-            if (g_settings.solidColor == kPresets[i].color) { color = i+1; break; }
-    }
-    SendMessageW(g_color, CB_SETCURSEL, color, 0);
-    for (int i = 0; i < 4; ++i) {
-        if (g_settings.thickness == kThickness[i]) SendMessageW(g_thickness,CB_SETCURSEL,i,0);
-        if (g_settings.durationMs == kDurations[i]) SendMessageW(g_length,CB_SETCURSEL,i,0);
-    }
-    SendMessageW(g_startup, BM_SETCHECK, StartupEnabled() ? BST_CHECKED : BST_UNCHECKED, 0);
+static void SyncEffectsUi(){
+    if(g_startup)SendMessageW(g_startup,BM_SETCHECK,StartupEnabled(),0);
+    if(g_ui)RedrawWindow(g_ui,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
 }
 static void SyncGamesUi() {
     if (!g_list) return;
@@ -788,53 +870,199 @@ static void ChooseCustomColor() {
     }
     SyncEffectsUi();
 }
-static void MakeUi() {
+static int hovering=-1;
+static bool gamesPage=false,grid=false;
+static HWND scene=nullptr;
+static size_t controlsStart,controlsEnd;
+static const wchar_t* shapes[]={L"Desligado",L"Anel",L"Anel duplo",L"Arcos"};
+static void SetPage(bool games){
+    gamesPage=games;
+    for(size_t i=controlsStart;i<g_layout.size();++i)
+        ShowWindow(g_layout[i].hwnd,((i>=controlsEnd)==games)?SW_SHOWNA:SW_HIDE);
+    hovering=-1;
+    InvalidateRect(g_ui,nullptr,TRUE);
+    for(int id:{400,401})InvalidateRect(GetDlgItem(g_ui,id),nullptr,FALSE);
+}
+static void Scene(Graphics& g,int style,bool mini){
+    auto old=g_settings;
+    auto prev=g_graphics;
+    int vx=g_vx,vy=g_vy;
+    std::vector<TrailPt> pts;std::vector<Sparkle> sparks;
+    pts.swap(g_points);sparks.swap(g_sparkles);
+    g_vx=g_vy=0;g_graphics=&g;
+    if(style!=old.style || mini || hovering>=0)Theme(style);
+    if(mini||hovering>=0)g_settings.trail=true;
+    double now=Now(),life=g_settings.durationMs*.001;
+    if(mini){g_settings.thickness=4;life=.6;}
+    PointF head{};
+    for(int i=44;i>=0;--i){
+        float f=1-i/44.f;
+        double phase=now*1.55-i*life*.04;
+        float x=mini?13+f*113:298+205*float(sin(phase));
+        float y=mini?45-25*f+4*sinf(6*f):124+58*float(sin(phase*2+.3));
+        head=PointF(x,y);
+        double birth=now-life*(1-f);
+        g_points.push_back({x,y,birth});
+        if(style==STYLE_SPARKLES){
+            g_sparkles.push_back({x+6*cosf(i*17.f),y+10*sinf(i*13.f),0,0,birth,life,
+                g_settings.thickness*.66f,0,float(i)});
+        }
+    }
+    PaintTrail(now,life);
+    if(!mini){
+        Marker(head);
+        float x=head.X,y=head.Y;
+        PointF arrow[]={{x,y},{x+1,y+23},{x+7,y+18},{x+12,y+28},{x+17,y+25},{x+12,y+16},{x+21,y+16}};
+        Pen border(Color(255,7,10,17),3.f);
+        SolidBrush white(Color(255,248,252,255));
+        g.DrawPolygon(&border,arrow,7);g.FillPolygon(&white,arrow,7);
+    }
+    g_settings=old;g_vx=vx;g_vy=vy;g_graphics=prev;
+    pts.swap(g_points);sparks.swap(g_sparkles);
+}
+static void Backdrop(Graphics& g){
+    LinearGradientBrush sky(Point(0,0),Point(0,250),Color(255,9,18,38),Color(255,61,99,132));
+    g.FillRectangle(&sky,0,0,600,250);
+    if(grid){
+        Pen line(Color(35,188,232,255));
+        for(int x=0;x<600;x+=25)g.DrawLine(&line,x,0,x,250);
+        for(int y=0;y<250;y+=25)g.DrawLine(&line,0,y,600,y);
+        return;
+    }
+    SolidBrush stars(Color(170,190,224,255));
+    for(int i=0;i<120;i++)g.FillEllipse(&stars,(i*1777)%599,(i*i*47)%155,1+i%2,1+i%2);
+    for(int r=66;r>=30;r-=4){
+        SolidBrush moon(Color(r==30?210:9,175,223,255));
+        g.FillEllipse(&moon,471-r,65-r,2*r,2*r);
+    }
+    for(int j=0;j<3;j++){
+        SolidBrush rock(Color(255,30-j*10,56-j*18,83-j*24));
+        Point ridge[63];ridge[0]=Point(0,250);
+        for(int i=0;i<=60;i++)ridge[i+1]=Point(i*10,143+j*40+int(21*sin(i*.29+j)+10*sin(i*1.32)+6*cos(i*2.2))-abs(i-30));
+        ridge[62]=Point(600,250);g.FillPolygon(&rock,ridge,63);
+        if(j==1){
+            SolidBrush gold(Color(255,250,185,91));
+            for(int i=0;i<7;i++){
+                int x=43+14*i,y=114+abs(i-3)*14+(i%2?0:12);
+                g.FillRectangle(&rock,x,y,15,205-y);
+                Point roof[]={{x-2,y},{x+7,y-32},{x+17,y}};g.FillPolygon(&rock,roof,3);
+                g.FillRectangle(&gold,x+6,y+6,2,6);
+            }
+        }
+    }
+}
+static void DrawUI(DRAWITEMSTRUCT& d){
+    int id=int(d.CtlID),w=d.rcItem.right,h=d.rcItem.bottom;
+    if(w<=0||h<=0)return;
+    bool card=id>=420&&id<431;
+    bool active=(id==400&&!gamesPage)||(id==401&&gamesPage)||(card&&id==420+g_settings.style)||
+        (id==403&&g_settings.trail)||(id==404&&g_settings.marker);
+    Bitmap image(w,h,PixelFormat32bppPARGB);
+    {
+        Graphics g(&image);
+        g.SetSmoothingMode(SmoothingModeAntiAlias);
+        g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+        g.Clear(Color(255,16,18,24));
+        float scale=g_dpi/96.f;
+        g.ScaleTransform(scale,scale);
+        float W=w/scale,H=h/scale;
+        if(id==402){
+            Backdrop(g);
+            Scene(g,hovering>=0?hovering:g_settings.style,false);
+        }else{
+            bool hot=card&&hovering==id-420;
+            bool primary=id==ID_ADD_FILE;
+            Color cyan(255,39,231,228);
+            SolidBrush bg(primary?cyan:active?Color(255,16,54,63):hot||(d.itemState&ODS_SELECTED)?Color(255,46,54,69):Color(255,29,33,43));
+            Pen edge(active?cyan:Color(255,55,62,77),active?2.f:1.f);
+            GraphicsPath rect;
+            rect.AddArc(1.f,1.f,12.f,12.f,180.f,90.f);rect.AddArc(W-13,1.f,12.f,12.f,270.f,90.f);
+            rect.AddArc(W-13,H-13,12.f,12.f,0.f,90.f);rect.AddArc(1.f,H-13,12.f,12.f,90.f,90.f);rect.CloseFigure();
+            g.FillPath(&bg,&rect);g.DrawPath(&edge,&rect);
+            wchar_t label[128]={};GetWindowTextW(d.hwndItem,label,128);
+            std::wstring text=label;
+            auto& a=g_settings;
+            if(card){Scene(g,id-420,true);}
+            if(id==403)text=a.trail?L"Rastro ligado":L"Rastro desligado";
+            if(id==404)text=std::wstring(L"Formato   •   ")+shapes[a.marker];
+            if(id==405)text=L"Raio   "+std::to_wstring(a.radius)+L" px";
+            if(id==406)text=L"Traço   "+std::to_wstring(a.stroke)+L" px";
+            if(id==407)text=L"Opacidade   "+std::to_wstring(a.opacity)+L"%";
+            if(id==408||id==ID_CUSTOM){
+                COLORREF c=id==408?a.tint:a.solidColor;
+                SolidBrush tint(Color(255,GetRValue(c),GetGValue(c),GetBValue(c)));
+                g.FillEllipse(&tint,12.f,H/2-7.f,14.f,14.f);
+                if(id==ID_CUSTOM&&a.colorMode==COLOR_RAINBOW)text=L"Arco-íris";
+            }
+            if(id==409)text=L"Espessura   "+std::to_wstring(a.thickness)+L" px";
+            if(id==410)text=L"Duração   "+std::to_wstring(a.durationMs)+L" ms";
+            if(id==411)text=grid?L"Ver cenário":L"Ver grade";
+            FontFamily family(L"Segoe UI");
+            Gdiplus::Font font(&family,card?13.f:14.f,active?FontStyleBold:FontStyleRegular,UnitPixel);
+            StringFormat fmt;fmt.SetAlignment(StringAlignmentCenter);fmt.SetLineAlignment(StringAlignmentCenter);
+            SolidBrush ink(primary?Color(255,10,22,29):active?cyan:Color(255,232,238,249));
+            g.DrawString(text.c_str(),-1,&font,RectF(0,card?51.f:0.f,W,card?27.f:H),&fmt,&ink);
+            if(d.itemState&ODS_FOCUS){Pen focus(Color(190,220,240,255));g.DrawRectangle(&focus,4.f,4.f,W-8,H-8);}
+        }
+    }
+    Graphics output(d.hDC);output.DrawImage(&image,0,0,w,h);
+}
+static void MakeUi(){
     g_layout.clear();
-    Label(L"MouseTrail Gamer",22,12,676,36,&g_titleFont);
-    Label(L"v2.2.0   •   MMO e ARPG   |   Fechar a janela mantém o app na bandeja.",22,49,676,22);
-    g_status = AddControl(L"STATIC",L"",SS_LEFT,0,22,78,676,39,0);
-    g_startup = AddControl(L"BUTTON",L"Iniciar com o Windows (minimizado)",WS_TABSTOP|BS_AUTOCHECKBOX,0,22,122,440,28,ID_STARTUP);
-    g_pause = Button(L"Pausar efeito",510,120,188,32,ID_PAUSE);
-
-    Label(L"Personalize o efeito",22,160,676,26,&g_sectionFont);
-    Label(L"Estilo",22,187,300,20);
-    Label(L"Cor",365,187,330,20);
-    g_style = Combo(22,208,321,ID_STYLE);
-    g_color = Combo(365,208,234,ID_COLOR);
-    Button(L"Escolher…",608,207,90,28,ID_CUSTOM);
-    Label(L"Espessura",22,246,300,20);
-    Label(L"Duração",365,246,300,20);
-    g_thickness = Combo(22,267,321,ID_THICKNESS);
-    g_length = Combo(365,267,333,ID_LENGTH);
-    for (auto name : kStyles) ComboAdd(g_style,name);
-    ComboAdd(g_color,L"Arco-íris");
-    for (const auto& preset : kPresets) ComboAdd(g_color,preset.name);
-    ComboAdd(g_color,L"Personalizada");
-    for (auto name : kThicknessNames) ComboAdd(g_thickness,name);
-    for (auto name : kDurationNames) ComboAdd(g_length,name);
-
-    Label(L"Ativar quando um destes jogos estiver em foco",22,309,676,26,&g_sectionFont);
-    g_list = AddControl(L"LISTBOX",L"",WS_TABSTOP|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT,
-        WS_EX_CLIENTEDGE,22,338,676,110,ID_LIST);
-    Button(L"Adicionar .exe",22,455,148,32,ID_ADD_FILE);
-    Button(L"Remover",178,455,113,32,ID_REMOVE);
-    Button(L"Restaurar lista inicial",299,455,179,32,ID_DEFAULTS);
-    Button(L"Atualizar processos",486,455,212,32,ID_REFRESH);
-    Label(L"Digite ou selecione um nome de executável:",22,494,676,22);
-    g_process = Combo(22,516,500,ID_PROCESS,CBS_DROPDOWN|CBS_AUTOHSCROLL);
+    Label(L"MouseTrail Gamer",22,13,300,42,&g_titleFont);
+    Button(L"Efeitos",467,16,112,36,400);
+    Button(L"Jogos e ajustes",587,16,161,36,401);
+    g_pause=Button(L"Pausar efeito",768,16,168,36,ID_PAUSE);
+    g_status=AddControl(L"STATIC",L"",SS_LEFT,0,24,60,910,35,0);
+    controlsStart=g_layout.size();
+    Label(L"Prévia",24,100,240,25,&g_sectionFont);
+    Button(L"Ver grade",501,95,119,30,411);
+    scene=AddControl(L"STATIC",L"",SS_OWNERDRAW,0,24,135,596,250,402);
+    Label(L"Estilos de rastro",24,397,300,26,&g_sectionFont);
+    Label(L"Passe o mouse para testar",425,400,203,22);
+    int order[]={NEON,ARCANE,FLAME,ICE,1,0,2,3,4,5,6};
+    for(int i=0;i<11;++i){
+        int k=order[i];Button(kStyles[k],24+i%4*151,428+i/4*85,143,79,420+k);
+    }
+    Label(L"Rastro",649,101,270,25,&g_sectionFont);
+    Button(L"Rastro",648,135,288,37,403);
+    Button(L"Cor do rastro",648,180,177,38,ID_CUSTOM);
+    Button(L"Arco-íris",833,180,103,38,412);
+    Button(L"Espessura",648,226,288,37,409);
+    Button(L"Duração",648,271,288,37,410);
+    Label(L"Destaque permanente",649,338,280,25,&g_sectionFont);
+    Button(L"Formato",648,373,288,38,404);
+    Button(L"Cor do destaque",648,419,288,38,408);
+    Button(L"Raio",648,465,140,38,405);
+    Button(L"Traço",796,465,140,38,406);
+    Button(L"Opacidade",648,511,288,38,407);
+    Label(L"Clique nos valores para alternar as opções. As alterações são salvas automaticamente.",650,566,280,68);
+    Button(L"Encerrar totalmente",648,639,288,38,ID_QUIT);
+    controlsEnd=g_layout.size();
+    Label(L"Jogos em foco",24,105,600,28,&g_sectionFont);
+    g_list=AddControl(L"LISTBOX",L"",WS_TABSTOP|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT,WS_EX_CLIENTEDGE,24,143,590,300,ID_LIST);
+    Button(L"Adicionar .exe",24,455,185,38,ID_ADD_FILE);
+    Button(L"Remover",218,455,150,38,ID_REMOVE);
+    Button(L"Restaurar lista inicial",376,455,238,38,ID_DEFAULTS);
+    Label(L"Escolha um processo ou digite o nome do executável",24,518,580,25);
+    g_process=Combo(24,551,414,ID_PROCESS,CBS_DROPDOWN|CBS_AUTOHSCROLL);
     SendMessageW(g_process,CB_LIMITTEXT,250,0);
-    Button(L"Adicionar nome",530,514,168,30,ID_ADD_NAME);
-    auto win=AddControl(L"BUTTON",L"Usar também fora dos jogos",WS_TABSTOP|BS_AUTOCHECKBOX,0,22,551,265,24,301);
-    auto autoBox=AddControl(L"BUTTON",L"Atualizar automaticamente ao iniciar",WS_TABSTOP|BS_AUTOCHECKBOX,0,300,551,398,24,302);
-    SendMessageW(win,BM_SETCHECK,desktop,0);
-    SendMessageW(autoBox,BM_SETCHECK,updates::automatic,0);
-    Button(L"Verificar agora",22,583,145,32,303);
-    updateStatus=AddControl(L"STATIC",updates::message(),SS_LEFT,0,178,591,329,32,0);
-    Button(L"Encerrar totalmente",510,579,188,40,ID_QUIT);
-    RebuildFonts();
-    SyncEffectsUi(); SyncGamesUi(); RefreshProcesses(false);
-    g_statusText.clear();
-    RefreshStatus();
+    Button(L"Adicionar nome",449,547,165,36,ID_ADD_NAME);
+    Button(L"Atualizar processos",24,598,213,38,ID_REFRESH);
+    Label(L"Preferências",640,105,285,28,&g_sectionFont);
+    auto check=[](const wchar_t* label,int y,int id,bool on){
+        auto b=AddControl(L"BUTTON",label,WS_TABSTOP|BS_AUTOCHECKBOX,0,640,y,305,34,id);
+        SetWindowTheme(b,L"",L"");SendMessageW(b,BM_SETCHECK,on,0);return b;
+    };
+    g_startup=check(L"Iniciar com o Windows",148,ID_STARTUP,StartupEnabled());
+    check(L"Usar também fora dos jogos",193,301,desktop);
+    check(L"Atualizar ao iniciar",238,302,updates::automatic);
+    Button(L"Verificar agora",640,291,295,38,303);
+    updateStatus=AddControl(L"STATIC",updates::message(),SS_LEFT,0,640,343,300,50,0);
+    Label(L"MouseTrail Gamer 2.3.0\nFechar a janela mantém o app na bandeja.",640,427,293,78);
+    RebuildFonts();SyncGamesUi();RefreshProcesses(false);
+    g_statusText.clear();RefreshStatus();SetPage(false);
+    SetTimer(g_ui,44,33,nullptr);
 }
 static void ShowSettings() {
     if (!g_ui) {
@@ -842,7 +1070,7 @@ static void ShowSettings() {
         HDC dc = GetDC(nullptr);
         g_dpi = dc ? static_cast<UINT>(GetDeviceCaps(dc,LOGPIXELSX)) : 96;
         if (dc) ReleaseDC(nullptr, dc);
-        RECT rc = {0,0,Scale(720),Scale(632)};
+        RECT rc = {0,0,Scale(960),Scale(690)};
         DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
         AdjustWindowRectEx(&rc,style,FALSE,0);
         g_ui = CreateWindowExW(0,kUiClass,L"MouseTrail Gamer",style,
@@ -858,6 +1086,7 @@ static void ShowSettings() {
             int y=mi.rcWork.top+(mi.rcWork.bottom-mi.rcWork.top-h)/2;
             SetWindowPos(g_ui,nullptr,(std::max)(x,static_cast<int>(mi.rcWork.left)),(std::max)(y,static_cast<int>(mi.rcWork.top)),0,0,SWP_NOSIZE|SWP_NOZORDER);
         }
+        BOOL dark=TRUE; DwmSetWindowAttribute(g_ui,20,&dark,sizeof(dark));
         MakeUi();
     }
     ShowWindow(g_ui,SW_RESTORE);
@@ -876,16 +1105,56 @@ static LRESULT CALLBACK SettingsProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
         SetWindowPos(hwnd,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);
         RebuildFonts(); return 0;
     }
+    case WM_DRAWITEM: DrawUI(*reinterpret_cast<DRAWITEMSTRUCT*>(lp));return TRUE;
+    case WM_TIMER:
+        if(wp==44 && scene && !gamesPage && IsWindowVisible(hwnd) && !IsIconic(hwnd)){
+            POINT pt{};
+            int k=-1;
+            if(GetCursorPos(&pt)){
+                HWND child=WindowFromPoint(pt);
+                if(GetParent(child)==hwnd)k=GetDlgCtrlID(child)-420;
+            }
+            if(k<0||k>10)k=-1;
+            if(k!=hovering){
+                if(hovering>=0)InvalidateRect(GetDlgItem(hwnd,420+hovering),nullptr,FALSE);
+                hovering=k;
+                if(k>=0)InvalidateRect(GetDlgItem(hwnd,420+k),nullptr,FALSE);
+            }
+            InvalidateRect(scene,nullptr,FALSE);
+        }
+        return 0;
+    case WM_CTLCOLORBTN:case WM_CTLCOLOREDIT:case WM_CTLCOLORLISTBOX:
     case WM_CTLCOLORSTATIC: {
         HDC dc = reinterpret_cast<HDC>(wp);
-        SetBkColor(dc,RGB(246,248,252));
+        SetBkColor(dc,RGB(16,18,24));
         SetTextColor(dc, reinterpret_cast<HWND>(lp)==g_status ?
-            (g_overlay ? RGB(12,112,72) : RGB(125,68,11)) : RGB(30,41,59));
+            (g_overlay ? RGB(45,229,203) : RGB(155,177,201)) : RGB(239,243,251));
         return reinterpret_cast<LRESULT>(g_bg);
     }
     case WM_COMMAND: {
         int id=LOWORD(wp),event=HIWORD(wp);
         if (event == BN_CLICKED) {
+            if(id==400||id==401){SetPage(id==401);return 0;}
+            if((id>=403&&id<=412)||(id>=420&&id<431)){
+                auto& a=g_settings;
+                if(id>=420){Theme(id-420);a.trail=true;}
+                if(id==403)a.trail=!a.trail;
+                if(id==404)a.marker=(a.marker+1)%4;
+                if(id==405)a.radius=a.radius>=42?12:a.radius+5;
+                if(id==406)a.stroke=a.stroke%6+1;
+                if(id==407)a.opacity=a.opacity>=100?30:a.opacity+10;
+                if(id==408){
+                    static COLORREF palette[16]={};
+                    CHOOSECOLORW cc={};cc.lStructSize=sizeof(cc);cc.hwndOwner=hwnd;
+                    cc.lpCustColors=palette;cc.rgbResult=a.tint;cc.Flags=CC_FULLOPEN|CC_RGBINIT;
+                    if(ChooseColorW(&cc))a.tint=cc.rgbResult;
+                }
+                if(id==409)a.thickness=a.thickness==3?6:a.thickness==6?10:a.thickness==10?16:3;
+                if(id==410)a.durationMs=a.durationMs==300?600:a.durationMs==600?1200:a.durationMs==1200?2500:300;
+                if(id==411)grid=!grid;
+                if(id==412)a.colorMode=COLOR_RAINBOW;
+                ClearModel();g_lastFrameEmpty=false;SaveSettings();SyncEffectsUi();CheckPolicy();return 0;
+            }
             if(id==301 || id==302){
                 bool on=SendMessageW(reinterpret_cast<HWND>(lp),BM_GETCHECK,0,0)==BST_CHECKED;
                 if(id==301){desktop=on;RegSetDW(L"Desktop",on);CheckPolicy();}
@@ -916,18 +1185,6 @@ static LRESULT CALLBACK SettingsProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
                 GetWindowTextW(g_process,name,260);
                 AddGameName(name);
             }
-        } else if (event==CBN_SELCHANGE) {
-            HWND source=reinterpret_cast<HWND>(lp);
-            int sel=static_cast<int>(SendMessageW(source,CB_GETCURSEL,0,0));
-            if (id==ID_STYLE && sel>=0 && sel<=RIBBON) {
-                g_settings.style=sel; ClearModel(); g_lastFrameEmpty=false;
-            } else if (id==ID_COLOR && sel>=0) {
-                if (sel==0) g_settings.colorMode=COLOR_RAINBOW;
-                else if (sel<=kPresetCount) {g_settings.colorMode=COLOR_SOLID;g_settings.solidColor=kPresets[sel-1].color;}
-                else {ChooseCustomColor(); return 0;}
-            } else if (id==ID_THICKNESS && sel>=0 && sel<4) g_settings.thickness=kThickness[sel];
-            else if (id==ID_LENGTH && sel>=0 && sel<4) g_settings.durationMs=kDurations[sel];
-            SaveSettings();
         }
         return 0;
     }
@@ -972,7 +1229,7 @@ static LRESULT CALLBACK TrayProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) {
     case WM_TIMER:
         if (wp==TIMER_MONITOR) {
             CheckPolicy();
-            if(updateStatus) SetWindowTextW(updateStatus,updates::message());
+            if(updateStatus){static const wchar_t* prior=nullptr;auto next=updates::message();if(next!=prior){SetWindowTextW(updateStatus,next);prior=next;}}
         }
         else if (wp==TIMER_RENDER && g_renderTimer && g_overlay && g_settings.enabled &&
             g_monitorTimer && g_gamesReadable && !g_legacyRunning && g_snapshotOk && g_blocked.empty()) {
@@ -1060,7 +1317,21 @@ static int OverlayLifecycleSelfTest(HINSTANCE instance) {
         g_games={L"MouseTrailCompatibilityTest.exe",L"SecondTestApplication.exe"};
         focusedName=g_games.front(); ApplyPolicy(true,{});
         if (!active()) result=14;
-        else { for(int style=0;style<=RIBBON;++style){g_settings.style=style;g_points={{12,12,Now()},{55,55,Now()}};RenderFrame();} }
+        else { for(int style=0;style<=ICE;++style){g_settings.style=style;g_points={{12,12,Now()},{55,55,Now()}};RenderFrame();} }
+        if(!result){
+            Settings saved=g_settings;
+            ClearModel();g_settings.trail=false;g_lastCursor={g_vx+48,g_vy+48};
+            for(int i=1;i<=3;i++){
+                g_settings.marker=i;g_lastFrameEmpty=false;RenderFrame();RenderFrame();
+                if(!g_overlay||!g_points.empty())result=21;
+                if(g_vw>96 && g_vh>96){auto pixels=static_cast<DWORD*>(g_dibBits);if(!(pixels[48*g_vw+70]>>24)||(pixels[48*g_vw+48]>>24))result=23;}
+            }
+            Bitmap test(596,250,PixelFormat32bppPARGB);
+            Graphics preview(&test);
+            for(int i=0;i<=ICE;i++){Backdrop(preview);Scene(preview,i,false);}
+            if(g_settings.marker!=3||g_settings.trail||g_graphics==&preview)result=22;
+            g_settings=saved;
+        }
         HWND previous=g_overlay;
         if (!result) {
             g_points.push_back({0,0,Now()});
@@ -1138,7 +1409,7 @@ int APIENTRY wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR commandLine,int) {
     GdiplusStartupInput gdiplusInput;
     ULONG_PTR gdiplusToken=0;
     if (GdiplusStartup(&gdiplusToken,&gdiplusInput,nullptr)!=Ok) {CloseHandle(mutex);return 1;}
-    g_bg=CreateSolidBrush(RGB(246,248,252));
+    g_bg=CreateSolidBrush(RGB(16,18,24));
     WNDCLASSW overlayClass={};
     overlayClass.lpfnWndProc=OverlayProc;
     overlayClass.hInstance=instance;
